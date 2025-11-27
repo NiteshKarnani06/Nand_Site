@@ -1,0 +1,358 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Excel Data Entry App</title>
+
+<!-- SheetJS CDN -->
+<script src="https://unpkg.com/xlsx/dist/xlsx.full.min.js"></script>
+
+<style>
+    body { font-family: Arial, sans-serif; margin: 20px; background: #f5f5f5; }
+    h1 { text-align: center; margin-bottom: 20px; }
+    .form-container { background: white; padding: 20px; border-radius: 8px; margin-bottom: 20px; box-shadow: 0 2px 6px rgba(0,0,0,0.1); }
+    .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 15px; }
+    label { font-weight: bold; }
+    input { width: 100%; padding: 8px; border-radius: 5px; border: 1px solid #ccc; }
+    .btn { margin-top: 15px; padding: 10px 18px; border: none; border-radius: 5px; cursor: pointer; color: white; font-weight: bold; }
+    .btn-submit { background: #2196F3; }
+    .btn-export { background: #4CAF50; }
+    .btn-clear { background: #f44336; }
+    table { width: 100%; border-collapse: collapse; background: white; }
+    th, td { padding: 10px; border: 1px solid #ddd; text-align: center; }
+    th { background: #eeeeee; }
+    .scroll { max-height: 350px; overflow-y: auto; }
+    .delete-btn, .edit-btn { cursor: pointer; color: red; font-weight: bold; margin: 0 5px; }
+    .edit-btn { color: blue; }
+    .toast { position: fixed; right: 20px; bottom: 20px; background: #323232; color: white; padding: 10px 20px; border-radius: 5px; opacity: 0; transition: 0.4s; }
+</style>
+</head>
+<body>
+
+<h1>Excel Data Entry App</h1>
+
+<div class="form-container">
+    <div class="grid">
+        <div>
+            <label>S No</label>
+            <input id="sno" type="number" value="1" readonly />
+        </div>
+        <div>
+            <label>Name (Required)</label>
+            <input id="name" type="text" placeholder="Enter Name" />
+            <small id="err_name" style="color:red; display:none;">Name is required</small>
+        </div>
+        <div>
+            <label>Father Name (Optional)</label>
+            <input id="father" type="text" placeholder="Enter Father Name" />
+        </div>
+        <div>
+            <label>Caste (Optional)</label>
+            <input id="caste" type="text" placeholder="Enter Caste" />
+        </div>
+        <div>
+            <label>City (Optional)</label>
+            <input id="city" type="text" placeholder="Enter City" />
+        </div>
+        <div>
+            <label>New (Optional)</label>
+            <input id="new" type="number" min="0" placeholder="0" />
+        </div>
+        <div>
+            <label>Old (Optional)</label>
+            <input id="old" type="number" min="0" placeholder="0" />
+        </div>
+        <div>
+            <label>Total</label>
+            <input id="total" type="number" />
+        </div>
+    </div>
+
+    <button class="btn btn-submit" onclick="submitData()">Submit</button>
+    <button class="btn btn-export" onclick="exportExcel()">Export</button>
+    <button class="btn btn-clear" onclick="clearAll()">Clear All</button>
+</div>
+
+<!-- Editable center heading (variable) -->
+<h1 id="sheetHeading" contenteditable="true" style="text-align:center; margin: 20px 0;">My Export Heading</h1>
+
+<div class="scroll">
+    <table id="dataTable">
+        <thead>
+            <tr>
+                <th>S No</th>
+                <th>Name</th>
+                <th>Father Name</th>
+                <th>Caste</th>
+                <th>City</th>
+                <th>New</th>
+                <th>Old</th>
+                <th>Total</th>
+                <th>Actions</th>
+            </tr>
+        </thead>
+        <tbody></tbody>
+    </table>
+</div>
+
+<div id="toast" class="toast">Saved!</div>
+
+<script>
+let snoCounter = 1;
+let editIndex = null;
+let isTotalManual = false; // if true, don't auto-update total when new/old change
+
+// Auto-calc total
+document.getElementById("new").addEventListener("input", updateTotal);
+document.getElementById("old").addEventListener("input", updateTotal);
+// mark total as manual if the user types into it
+document.getElementById("total").addEventListener("input", () => {
+    isTotalManual = true;
+});
+
+function updateTotal(force = false) {
+    // if total has been manually edited, don't overwrite it unless forced
+    if (isTotalManual && !force) return;
+    let n = Number(document.getElementById("new").value) || 0;
+    let o = Number(document.getElementById("old").value) || 0;
+    document.getElementById("total").value = n + o;
+}
+
+function submitData() {
+    let name = document.getElementById("name").value.trim();
+    if (!name) {
+        document.getElementById("err_name").style.display = "block";
+        return;
+    } else {
+        document.getElementById("err_name").style.display = "none";
+    }
+
+    let row = {
+        sno: editIndex !== null ? editIndex : snoCounter,
+        city: document.getElementById("city").value,
+        name: name,
+        father: document.getElementById("father").value,
+        caste: document.getElementById("caste").value,
+        new: Number(document.getElementById("new").value) || 0,
+        old: Number(document.getElementById("old").value) || 0,
+        total: Number(document.getElementById("total").value) || 0
+    };
+
+    if (editIndex !== null) {
+        updateRow(row);
+        editIndex = null;
+    } else {
+        addRowToTable(row);
+        snoCounter++;
+        document.getElementById("sno").value = snoCounter;
+    }
+
+    clearForm();
+    showToast("Saved!");
+}
+
+function addRowToTable(r) {
+    let tbody = document.querySelector("#dataTable tbody");
+    let tr = document.createElement("tr");
+
+    tr.innerHTML = `
+        <td>${r.sno}</td>
+        <td>${r.name}</td>
+        <td>${r.father}</td>
+        <td>${r.caste}</td>
+        <td>${r.city}</td>
+        <td>${r.new}</td>
+        <td>${r.old}</td>
+        <td>${r.total}</td>
+        <td>
+            <span class="edit-btn" onclick="editRow(this)">Edit</span>
+            <span class="delete-btn" onclick="deleteRow(this)">X</span>
+        </td>
+    `;
+
+    tbody.appendChild(tr);
+}
+
+function editRow(el) {
+    let tr = el.parentElement.parentElement;
+    editIndex = Number(tr.children[0].textContent);
+
+    document.getElementById("sno").value = editIndex;
+    document.getElementById("name").value = tr.children[1].textContent;
+    document.getElementById("father").value = tr.children[2].textContent;
+    document.getElementById("caste").value = tr.children[3].textContent;
+    document.getElementById("city").value = tr.children[4].textContent;
+    document.getElementById("new").value = tr.children[5].textContent;
+    document.getElementById("old").value = tr.children[6].textContent;
+    // set total and detect if it was a manual override
+    let n = Number(tr.children[5].textContent) || 0;
+    let o = Number(tr.children[6].textContent) || 0;
+    let t = Number(tr.children[7].textContent) || 0;
+    document.getElementById("total").value = t;
+    isTotalManual = (t !== (n + o));
+}
+
+function updateRow(r) {
+    let rows = document.querySelectorAll("#dataTable tbody tr");
+    rows.forEach(tr => {
+        if (Number(tr.children[0].textContent) === r.sno) {
+            tr.children[1].textContent = r.name;
+            tr.children[2].textContent = r.father;
+            tr.children[3].textContent = r.caste;
+            tr.children[4].textContent = r.city;
+            tr.children[5].textContent = r.new;
+            tr.children[6].textContent = r.old;
+            tr.children[7].textContent = r.total;
+        }
+    });
+}
+
+function deleteRow(el) {
+    el.parentElement.parentElement.remove();
+}
+
+function clearForm() {
+    document.querySelectorAll("input").forEach(inp => {
+        if (inp.id !== "sno" && inp.id !== "total") inp.value = "";
+    });
+    document.getElementById("sno").value = snoCounter;
+    // reset manual override and recalc total (so it starts at 0 if new/old are blank)
+    isTotalManual = false;
+    updateTotal(true);
+    document.getElementById("name").focus();
+}
+
+function clearAll() {
+    if (confirm("Are you sure you want to clear everything?")) {
+        document.querySelector("#dataTable tbody").innerHTML = "";
+        snoCounter = 1;
+        document.getElementById("sno").value = 1;
+        isTotalManual = false;
+    }
+}
+
+function exportExcel() {
+    try {
+        let table = document.getElementById("dataTable");
+        let headingText = document.getElementById("sheetHeading").innerText || "";
+        // detect index of Actions column (if present) so we can remove it from exports
+        let headerThs = table.querySelectorAll('th');
+        let actionsIndex = Array.from(headerThs).findIndex(th => th.textContent.trim().toLowerCase() === 'actions');
+
+        // Prepare a temporary table with the heading row above the real table header & body
+        let tempTable = document.createElement('table');
+        // Build heading thead
+        let headingThead = document.createElement('thead');
+        let headingTr = document.createElement('tr');
+        let headingTh = document.createElement('th');
+        // Number of columns in table
+        let colCount = headerThs.length;
+        if (actionsIndex >= 0) colCount = Math.max(0, colCount - 1);
+        headingTh.colSpan = colCount;
+        headingTh.style.textAlign = 'center';
+        headingTh.innerText = headingText;
+        headingTr.appendChild(headingTh);
+        headingThead.appendChild(headingTr);
+        // Append the real header rows (clone)
+        if (table.tHead) {
+            table.tHead.querySelectorAll('tr').forEach(r => {
+                let clone = r.cloneNode(true);
+                if (actionsIndex >= 0) { // remove the actions column from header clone
+                    if (clone.children[actionsIndex]) clone.removeChild(clone.children[actionsIndex]);
+                }
+                headingThead.appendChild(clone);
+            });
+        }
+        tempTable.appendChild(headingThead);
+        // Append body (clone)
+        if (table.tBodies[0]) {
+            let bodyClone = table.tBodies[0].cloneNode(true);
+            if (actionsIndex >= 0) {
+                // remove the actions column from each row in the cloned body
+                bodyClone.querySelectorAll('tr').forEach(r => {
+                    if (r.children[actionsIndex]) r.removeChild(r.children[actionsIndex]);
+                });
+            }
+            tempTable.appendChild(bodyClone);
+        }
+
+        let wb = XLSX.utils.table_to_book(tempTable, { sheet: "Sheet1" });
+
+        // center the heading cell in the generated sheet by setting the cell style and merging
+        try {
+            let ws = wb.Sheets['Sheet1'];
+            // The heading should be at A1 after our construction; set alignment to center
+            if (ws && ws['A1']) {
+                ws['A1'].s = ws['A1'].s || {};
+                ws['A1'].s.alignment = ws['A1'].s.alignment || {};
+                ws['A1'].s.alignment.horizontal = 'center';
+                ws['A1'].s.alignment.vertical = 'center';
+            }
+            // add a merge for the heading row from A1 to last column
+            if (ws) {
+                ws['!merges'] = ws['!merges'] || [];
+                let lastColIndex = colCount - 1;
+                if (lastColIndex > 0) {
+                    let mergeRange = { s: { r: 0, c: 0 }, e: { r: 0, c: lastColIndex } };
+                    // only add if not already present
+                    let exists = ws['!merges'].some(m => m.s.r === mergeRange.s.r && m.s.c === mergeRange.s.c && m.e.r === mergeRange.e.r && m.e.c === mergeRange.e.c);
+                    if (!exists) ws['!merges'].push(mergeRange);
+                }
+            }
+        } catch (e) {
+            // If styling is not supported in this environment, ignore silently.
+            // The export will still work without styling.
+        }
+
+        let now = new Date();
+        let fname = `exported_data_${now.getFullYear()}${String(now.getMonth()+1).padStart(2,'0')}${String(now.getDate()).padStart(2,'0')}_${now.getHours()}${now.getMinutes()}${now.getSeconds()}.xlsx`;
+
+        XLSX.writeFile(wb, fname, { bookType: 'xlsx', cellStyles: true });
+        showToast("Exported!");
+    } catch {
+        exportCSVFallback();
+    }
+}
+
+function exportCSVFallback() {
+    let rows = document.querySelectorAll("#dataTable tr");
+    let headingText = document.getElementById("sheetHeading").innerText || "";
+    // detect index of Actions column to skip it in CSV export
+    let headerThs = document.querySelectorAll('#dataTable th');
+    let actionsIndex = Array.from(headerThs).findIndex(th => th.textContent.trim().toLowerCase() === 'actions');
+    let csv = [];
+
+    if (headingText) {
+        csv.push(`"${headingText.replace(/"/g, '""')}"`);
+        // add an empty line after heading for readability
+        csv.push('');
+    }
+
+    rows.forEach(row => {
+        let cols = [...row.children];
+        if (actionsIndex >= 0 && cols[actionsIndex]) cols.splice(actionsIndex, 1);
+        csv.push(cols.map(c => `"${c.innerText}"`).join(","));
+    });
+
+    let blob = new Blob([csv.join("\n")], { type: "text/csv" });
+
+    let now = new Date();
+    let fname = `exported_data_${now.getFullYear()}${String(now.getMonth()+1).padStart(2,'0')}${String(now.getDate()).padStart(2,'0')}_${now.getHours()}${now.getMinutes()}${now.getSeconds()}.csv`;
+
+    let link = document.createElement("a");
+    link.href = URL.createObjectURL(blob);
+    link.download = fname;
+    link.click();
+}
+
+function showToast(msg) {
+    let toast = document.getElementById("toast");
+    toast.innerText = msg;
+    toast.style.opacity = 1;
+    setTimeout(() => toast.style.opacity = 0, 2000);
+}
+</script>
+
+</body>
+</html>
